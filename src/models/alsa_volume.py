@@ -378,7 +378,7 @@ class AlsaVolume(Sensor, EasyResource):
         """Get a working volume control for a card."""
         # Common volume control names to try
         control_names = ['Master', 'PCM', 'Speaker', 'Headphone', 'Line Out']
-        
+
         # First try to get available controls
         available_controls = await self._get_available_controls(card_num)
         if available_controls:
@@ -386,25 +386,40 @@ class AlsaVolume(Sensor, EasyResource):
             volume_controls = [c for c in available_controls if any(name in c for name in control_names)]
             if volume_controls:
                 control_names = volume_controls[:3]  # Try first 3 available controls
-        
+
         for control_name in control_names:
-            try:
-                result = await asyncio.create_subprocess_exec(
-                    'amixer', '-c', card_num, 'get', control_name,
-                    stdout=asyncio.subprocess.PIPE,
-                    stderr=asyncio.subprocess.PIPE
-                )
-                stdout, stderr = await result.communicate()
-                
-                if result.returncode == 0:
-                    return control_name
-                    
-            except Exception as e:
-                self.logger.debug(f"Error trying control {control_name} on card {card_num}: {e}")
-                continue
-        
-        # Default to PCM if no controls work
-        return 'PCM'
+            # Try different ways to specify the control (same logic as _get_device_volume)
+            control_variants = [
+                control_name,  # Try the full name first
+                control_name.split()[0],  # Try just the first word (e.g., "Speaker" from "Speaker Playback Volume")
+            ]
+
+            for variant in control_variants:
+                try:
+                    result = await asyncio.create_subprocess_exec(
+                        'amixer', '-c', card_num, 'get', variant,
+                        stdout=asyncio.subprocess.PIPE,
+                        stderr=asyncio.subprocess.PIPE
+                    )
+                    stdout, stderr = await result.communicate()
+
+                    if result.returncode == 0:
+                        self.logger.debug(f"Found working control '{variant}' for card {card_num}")
+                        return variant  # Return the variant that actually works
+
+                except Exception as e:
+                    self.logger.debug(f"Error trying control variant {variant} on card {card_num}: {e}")
+                    continue
+
+        # Smarter fallback: try first available control, then 'Speaker', then 'PCM'
+        if available_controls:
+            # Try the first available control's simple name
+            first_control = available_controls[0].split()[0]
+            self.logger.debug(f"Using fallback control '{first_control}' for card {card_num}")
+            return first_control
+
+        # Last resort fallback
+        return 'Speaker'
 
     async def _set_volume(self, command: Mapping[str, ValueTypes]) -> Mapping[str, ValueTypes]:
         """Set volume for a specific card using amixer command."""
